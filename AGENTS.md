@@ -37,7 +37,7 @@ Native terminal sessions and complete VT state with composited frame regions. Pa
 
 ## Verification boundaries
 
-- Any runtime behavior change requires a corresponding test-file change and at least 90% line coverage; `scripts/` is excluded. Use real local PTYs and subprocesses for lifecycle, descriptor, cancellation, and process tests. Temporarily disable the implementation, verify a relevant failure, restore it, and rerun checks.
+- For executable behavior changes, add or update meaningful behavioral tests and apply the coverage scope and metrics in the `programming` skill. Use real local PTYs and subprocesses for lifecycle, descriptor, cancellation, and process tests. Temporarily disable the implementation, verify a relevant failure, restore it, and rerun checks.
 - Use `termctrl` to drive interactive examples in an owned session. Leave unrelated terminal-control sessions alone.
 - For screenshot evidence, run the example in a visible terminal at a fixed size and create `.tmp/` if needed. Find its window with `agent-snip window list`, then run `agent-snip screen capture --window <id> -o .tmp/<case>.png`. Keep raw and annotated PNGs under `.tmp/`. Use `agent-snip image diff` for same-size before/after captures and `agent-snip image crop`, `probe`, or `mark` for inspection and annotation. In headless runs, report PTY snapshots as terminal-state evidence.
 - Preserve standing rules here; keep progress, assignments, and test reports in `.tmp/` or the conversation.
