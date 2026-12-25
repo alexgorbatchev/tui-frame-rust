@@ -33,7 +33,8 @@ fn main() {
     let bindings = bindgen::Builder::default()
         .header(include.join("ghostty/vt.h").to_string_lossy())
         .clang_arg(format!("-I{}", include.display()))
-        .clang_arg("-isystem")
+        // Keep libclang's resource headers ahead of Zig's fallback headers.
+        .clang_arg("-idirafter")
         .clang_arg(PathBuf::from(zig_lib).join("include").to_string_lossy())
         .allowlist_type("Ghostty.*")
         .allowlist_function("ghostty_.*")
