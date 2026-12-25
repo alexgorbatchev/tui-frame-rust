@@ -136,7 +136,7 @@ unsafe extern "C" fn scheme(
     unsafe {
         dispatch(context, |core| {
             if let Some(scheme) = core.options.profile.scheme {
-                *output = scheme;
+                *output = GhosttyColorScheme::from_ne_bytes(scheme.to_ne_bytes());
                 Ok(true)
             } else {
                 Ok(false)
@@ -154,7 +154,7 @@ unsafe extern "C" fn progress(
         dispatch(context, |core| {
             let value = &*value;
             core.effects.push(Effect::Progress {
-                state: value.state,
+                state: u32::from_ne_bytes(value.state.to_ne_bytes()),
                 progress: value.progress,
             });
             Ok(())
@@ -187,16 +187,16 @@ unsafe extern "C" fn unknown(
             let value = &*value;
             let effect = match value.tag {
                 GHOSTTY_TERMINAL_UNKNOWN_SEQUENCE_APC => Effect::Unknown {
-                    tag: value.tag,
+                    tag: u32::from_ne_bytes(value.tag.to_ne_bytes()),
                     content: copied(value.value.apc.content),
                     truncated: value.value.apc.truncated,
                     terminator: None,
                 },
                 GHOSTTY_TERMINAL_UNKNOWN_SEQUENCE_OSC => Effect::Unknown {
-                    tag: value.tag,
+                    tag: u32::from_ne_bytes(value.tag.to_ne_bytes()),
                     content: copied(value.value.osc.content),
                     truncated: value.value.osc.truncated,
-                    terminator: Some(value.value.osc.terminator),
+                    terminator: Some(u32::from_ne_bytes(value.value.osc.terminator.to_ne_bytes())),
                 },
                 _ => return Ok(()),
             };
@@ -228,8 +228,8 @@ unsafe extern "C" fn semantic(
         dispatch(context, |core| {
             let value = &*value;
             core.effects.push(Effect::SemanticPrompt {
-                kind: value.kind,
-                prompt_kind: value.prompt_kind,
+                kind: u32::from_ne_bytes(value.kind.to_ne_bytes()),
+                prompt_kind: u32::from_ne_bytes(value.prompt_kind.to_ne_bytes()),
                 exit_code: value.has_exit_code.then_some(value.exit_code),
                 command: copied(value.command),
                 error: copied(value.error),
@@ -267,7 +267,7 @@ unsafe extern "C" fn clipboard_write(
                     .collect()
             };
             let request = ClipboardWrite {
-                location: value.location,
+                location: u32::from_ne_bytes(value.location.to_ne_bytes()),
                 contents,
                 name: copied(value.name),
                 granted: value.granted,
@@ -276,7 +276,9 @@ unsafe extern "C" fn clipboard_write(
             core.effects.push(Effect::ClipboardWrite(request.clone()));
             Ok(core.options.clipboard_write.as_mut().map_or(
                 ClipboardWriteReply {
-                    result: GHOSTTY_CLIPBOARD_WRITE_RESULT_UNSUPPORTED,
+                    result: u32::from_ne_bytes(
+                        GHOSTTY_CLIPBOARD_WRITE_RESULT_UNSUPPORTED.to_ne_bytes(),
+                    ),
                     remember: false,
                 },
                 |handler| handler(request),
@@ -284,7 +286,7 @@ unsafe extern "C" fn clipboard_write(
         })
     };
     let reply = reply.unwrap_or(ClipboardWriteReply {
-        result: GHOSTTY_CLIPBOARD_WRITE_RESULT_IO_ERROR,
+        result: u32::from_ne_bytes(GHOSTTY_CLIPBOARD_WRITE_RESULT_IO_ERROR.to_ne_bytes()),
         remember: false,
     });
     // Reply can synchronously invoke write_pty. Release the mutable Core
@@ -295,7 +297,7 @@ unsafe extern "C" fn clipboard_write(
                 native,
                 &GhosttyClipboardWriteReply {
                     size: size_of::<GhosttyClipboardWriteReply>(),
-                    result: reply.result,
+                    result: GhosttyClipboardWriteResult::from_ne_bytes(reply.result.to_ne_bytes()),
                     remember: reply.remember,
                 },
             );
@@ -320,7 +322,7 @@ unsafe extern "C" fn clipboard_read(
                     .collect()
             };
             let request = ClipboardRead {
-                location: value.location,
+                location: u32::from_ne_bytes(value.location.to_ne_bytes()),
                 mimes,
                 list: value.list,
                 name: copied(value.name),
@@ -330,7 +332,9 @@ unsafe extern "C" fn clipboard_read(
             core.effects.push(Effect::ClipboardRead(request.clone()));
             Ok(core.options.clipboard_read.as_mut().map_or(
                 ClipboardReadReply {
-                    result: GHOSTTY_CLIPBOARD_READ_RESULT_UNSUPPORTED,
+                    result: u32::from_ne_bytes(
+                        GHOSTTY_CLIPBOARD_READ_RESULT_UNSUPPORTED.to_ne_bytes(),
+                    ),
                     contents: Vec::new(),
                     available: Vec::new(),
                     remember: false,
@@ -340,7 +344,7 @@ unsafe extern "C" fn clipboard_read(
         })
     };
     let reply = reply.unwrap_or(ClipboardReadReply {
-        result: GHOSTTY_CLIPBOARD_READ_RESULT_IO_ERROR,
+        result: u32::from_ne_bytes(GHOSTTY_CLIPBOARD_READ_RESULT_IO_ERROR.to_ne_bytes()),
         contents: Vec::new(),
         available: Vec::new(),
         remember: false,
@@ -360,7 +364,7 @@ unsafe extern "C" fn clipboard_read(
                 native,
                 &GhosttyClipboardReadReply {
                     size: size_of::<GhosttyClipboardReadReply>(),
-                    result: reply.result,
+                    result: GhosttyClipboardReadResult::from_ne_bytes(reply.result.to_ne_bytes()),
                     contents: contents.as_ptr(),
                     contents_len: contents.len(),
                     available: available.as_ptr(),

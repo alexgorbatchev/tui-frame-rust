@@ -259,7 +259,9 @@ impl Router {
         if (release || (event.action == MouseAction::Motion && event.button.is_some())) && !owned {
             return Ok(Route::new(Origin::UnownedGesture, Vec::new()));
         }
-        if state.mouse_tracking_mode == ffi::GHOSTTY_MOUSE_TRACKING_NONE {
+        if state.mouse_tracking_mode
+            == u32::from_ne_bytes(ffi::GHOSTTY_MOUSE_TRACKING_NONE.to_ne_bytes())
+        {
             return Ok(Route::new(Origin::MouseDisabled, Vec::new()));
         }
         wire_bounds(x, y, state)?;

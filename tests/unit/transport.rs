@@ -159,6 +159,9 @@ fn native_pty_settings_and_window_round_trip_without_touching_process_terminal()
     let observed = settings(slave.as_raw_fd()).unwrap();
     assert_eq!(observed.c_lflag & (libc::ICANON | libc::ECHO), 0);
     set_settings(slave.as_raw_fd(), &original).unwrap();
+    // On Darwin, checking input readiness clears PENDIN after enabling ICANON.
+    let mut pending: libc::c_int = 0;
+    cvt(unsafe { libc::ioctl(slave.as_raw_fd(), libc::FIONREAD, &raw mut pending) }).unwrap();
     assert_eq!(
         settings(slave.as_raw_fd()).unwrap().c_lflag,
         original.c_lflag

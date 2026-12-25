@@ -17,7 +17,7 @@ use tui_frame::{
 
 fn pty() -> (OwnedFd, OwnedFd) {
     let (mut m, mut s) = (-1, -1);
-    let size = libc::winsize {
+    let mut size = libc::winsize {
         ws_col: 40,
         ws_row: 10,
         ws_xpixel: 400,
@@ -29,8 +29,8 @@ fn pty() -> (OwnedFd, OwnedFd) {
                 &mut m,
                 &mut s,
                 std::ptr::null_mut(),
-                std::ptr::null(),
-                &size,
+                std::ptr::null_mut(),
+                &raw mut size,
             )
         },
         0

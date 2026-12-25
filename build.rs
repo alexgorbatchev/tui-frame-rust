@@ -1,9 +1,11 @@
-use std::{env, path::PathBuf, process::Command};
+use std::{env, fs, path::PathBuf, process::Command};
 
 fn main() {
     let root = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let prefix = root.join(".tmp/native/prefix");
-    if !prefix.join("lib/libghostty-vt.a").exists() {
+    let archive = prefix.join("lib/libghostty-vt.a");
+    if !archive.exists() {
         let status = Command::new("bash")
             .arg(root.join("scripts/native.sh"))
             .arg(root.join(".tmp/native"))
@@ -45,9 +47,7 @@ fn main() {
         .generate_comments(false)
         .generate()
         .expect("generating native Ghostty bindings requires libclang");
-    bindings
-        .write_to_file(PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("ghostty.rs"))
-        .unwrap();
+    bindings.write_to_file(out.join("ghostty.rs")).unwrap();
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         bindgen::Builder::default()
             .header_contents("process_osx.h", "#include <sys/sysctl.h>\n#include <sys/proc.h>\n#include <sys/proc_info.h>\n#include <mach/mach_time.h>\n")
@@ -56,13 +56,15 @@ fn main() {
             .allowlist_var("PROC_FLAG_CTTY|PROC_FLAG_LP64|P_WEXIT|SZOMB")
             .derive_default(true).layout_tests(false).generate_comments(false)
             .generate().expect("generating process bindings requires the macOS SDK")
-            .write_to_file(PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("process_osx.rs")).unwrap();
+            .write_to_file(out.join("process_osx.rs")).unwrap();
     }
-    println!(
-        "cargo:rustc-link-search=native={}",
-        prefix.join("lib").display()
-    );
-    println!("cargo:rustc-link-lib=static=ghostty-vt");
+    // Ghostty installs a dylib with the same name beside its static archive.
+    // Give the bundled archive a distinct name so Darwin's linker cannot pick the dylib.
+    fs::copy(&archive, out.join("libtui_frame_ghostty_vt.a"))
+        .expect("copying the static Ghostty archive failed");
+    println!("cargo:rustc-link-search=native={}", out.display());
+    println!("cargo:rustc-link-lib=static=tui_frame_ghostty_vt");
+    println!("cargo:rerun-if-changed={}", archive.display());
     println!("cargo:rerun-if-changed=scripts/native.sh");
     println!("cargo:rerun-if-changed=build.rs");
 }

@@ -228,6 +228,17 @@ fn erased_cells_and_palette_queries_follow_native_colors() {
 }
 
 #[test]
+fn native_snapshot_preserves_mouse_shape_and_wide_cell_tags() {
+    let mut term = Terminal::new(Options::new(8, 2)).unwrap();
+    assert_eq!(term.snapshot().unwrap().mouse_shape, 8);
+    term.write("\x1b]22;pointer\x07界".as_bytes()).unwrap();
+    let state = term.snapshot().unwrap();
+    assert_eq!(state.mouse_shape, 3);
+    assert_eq!((state.cells[0].wide, state.cells[0].width), (1, 2));
+    assert_eq!((state.cells[1].wide, state.cells[1].width), (2, 0));
+}
+
+#[test]
 fn native_mouse_formats_tracking_and_keyboard_probe() {
     let mut term = Terminal::new(Options::new(12, 3)).unwrap();
     assert_eq!(term.input_state().unwrap().mouse_tracking_mode, 0);

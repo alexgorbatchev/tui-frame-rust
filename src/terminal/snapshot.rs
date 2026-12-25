@@ -68,7 +68,10 @@ impl Core {
             colors: visual.colors.clone(),
             title: self.text(GHOSTTY_TERMINAL_DATA_TITLE)?,
             directory: self.text(GHOSTTY_TERMINAL_DATA_PWD)?,
-            mouse_shape: self.get(GHOSTTY_TERMINAL_DATA_MOUSE_SHAPE)?,
+            mouse_shape: u32::from_ne_bytes(
+                self.get::<GhosttyMouseShape>(GHOSTTY_TERMINAL_DATA_MOUSE_SHAPE)?
+                    .to_ne_bytes(),
+            ),
             scrollbar: (bar.total, bar.offset, bar.len),
             scrollback_rows: self.get(GHOSTTY_TERMINAL_DATA_SCROLLBACK_ROWS)?,
             total_rows: self.get(GHOSTTY_TERMINAL_DATA_TOTAL_ROWS)?,
@@ -262,7 +265,7 @@ impl Core {
                 visible: cursor.visible,
                 blinking: cursor.blinking,
                 password_input: cursor.password_input,
-                style: cursor.visual_style,
+                style: u32::from_ne_bytes(cursor.visual_style.to_ne_bytes()),
             },
         };
         for row in &self.visual_rows {
@@ -314,7 +317,7 @@ impl Core {
                 )?;
             }
             let raw = self.cell_data::<u64>(GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_RAW)?;
-            let wide = raw_data::<u32>(raw, GHOSTTY_CELL_DATA_WIDE)?;
+            let wide = raw_data::<GhosttyCellWide>(raw, GHOSTTY_CELL_DATA_WIDE)?;
             let mut native_style = GhosttyStyle {
                 size: size_of::<GhosttyStyle>(),
                 ..Default::default()
@@ -353,7 +356,7 @@ impl Core {
             {
                 style.background = Color::Rgb(colors.background);
             }
-            match raw_data::<u32>(raw, GHOSTTY_CELL_DATA_CONTENT_TAG)? {
+            match raw_data::<GhosttyCellContentTag>(raw, GHOSTTY_CELL_DATA_CONTENT_TAG)? {
                 GHOSTTY_CELL_CONTENT_BG_COLOR_PALETTE => {
                     style.background = self.resolved_style_color(
                         Color::Palette(raw_data(raw, GHOSTTY_CELL_DATA_COLOR_PALETTE)?),
@@ -408,7 +411,7 @@ impl Core {
                 style,
                 hyperlink,
                 raw,
-                wide,
+                wide: u32::from_ne_bytes(wide.to_ne_bytes()),
                 style_index,
                 selected,
             });

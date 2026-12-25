@@ -3,6 +3,7 @@ use std::{
     io::{self, BufRead, Read, Write},
     os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd},
     os::unix::process::CommandExt,
+    process::Stdio,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -27,7 +28,7 @@ struct Outer {
 impl Outer {
     fn new() -> Self {
         let (mut master, mut slave) = (-1, -1);
-        let size = libc::winsize {
+        let mut size = libc::winsize {
             ws_col: 40,
             ws_row: 12,
             ws_xpixel: 360,
@@ -39,8 +40,8 @@ impl Outer {
                     &mut master,
                     &mut slave,
                     std::ptr::null_mut(),
-                    std::ptr::null(),
-                    &size,
+                    std::ptr::null_mut(),
+                    &raw mut size,
                 )
             },
             0
@@ -323,6 +324,12 @@ fn capture_and_callback_invalidation_route_only_unconsumed_input() {
             .any(|byte| *byte == b'q')
     );
     assert!(draws.lock().unwrap().contains(&7));
+    // Settle Darwin's input queue before comparing the restored local flags.
+    let mut pending: libc::c_int = 0;
+    assert_eq!(
+        unsafe { libc::ioctl(outer.slave.as_raw_fd(), libc::FIONREAD, &raw mut pending) },
+        0
+    );
     let after = outer.settings();
     assert_eq!(
         (
@@ -536,11 +543,21 @@ fn outer_hangup_terminates_the_child_and_returns_a_cleanup_outcome() {
     let cancellation = Cancellation::new();
     let _deadline = Deadline::new(&cancellation, Duration::from_secs(4));
     let error = frame.run(&cancellation).unwrap_err();
+    // Closing the master can interrupt an in-flight terminal operation before
+    // the next poll reports hangup. Inspect the primary error, before cleanup
+    // adds its own failures.
+    let primary = match &error.error {
+        Error::Combined(group) => &group.errors[0],
+        error => error,
+    };
     assert!(
-        has_error(
-            &error.error,
-            |error| matches!(error, Error::Session(message) if message == "outer terminal disconnected" || message == "outer terminal input ended")
-        ),
+        match primary {
+            Error::Session(message) => {
+                message == "outer terminal disconnected" || message == "outer terminal input ended"
+            }
+            Error::Io(error) => error.raw_os_error() == Some(libc::EIO),
+            _ => false,
+        },
         "{:?}",
         error.error
     );
@@ -701,19 +718,30 @@ fn detached_slave_holder_is_excluded_from_signals_and_bounds_output_draining() {
     let cancellation = Cancellation::new();
     let _deadline = Deadline::new(&cancellation, Duration::from_secs(5));
     let start = Instant::now();
-    let error = frame.run(&cancellation).unwrap_err();
-    assert!(start.elapsed() >= Duration::from_secs(2));
+    let outcome = frame.run(&cancellation);
     assert!(start.elapsed() < Duration::from_secs(4));
-    assert!(
-        error
-            .error
-            .to_string()
-            .contains("child output did not close before drain deadline"),
-        "{:?}",
-        error.error
-    );
-    assert!(error.result.drain_error.is_some());
-    assert!(error.result.process_state.unwrap().success());
+    #[cfg(target_os = "linux")]
+    {
+        let error = outcome.unwrap_err();
+        assert!(start.elapsed() >= Duration::from_secs(2));
+        assert!(
+            error
+                .error
+                .to_string()
+                .contains("child output did not close before drain deadline"),
+            "{:?}",
+            error.error
+        );
+        assert!(error.result.drain_error.is_some());
+        assert!(error.result.process_state.unwrap().success());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // Darwin revokes the controlling terminal when its leader exits.
+        let result = outcome.unwrap();
+        assert!(result.drain_error.is_none());
+        assert!(result.process_state.unwrap().success());
+    }
     let pid = holder
         .0
         .lock()
@@ -722,7 +750,8 @@ fn detached_slave_holder_is_excluded_from_signals_and_bounds_output_draining() {
     assert_eq!(
         unsafe { libc::kill(pid, 0) },
         0,
-        "foreign session holder was signalled"
+        "detached holder did not survive: {}",
+        io::Error::last_os_error()
     );
     assert_eq!(tui_frame::process::read(pid).session_id.value, Some(pid));
     assert_ne!(outer.settings().c_lflag & libc::ICANON, 0);
@@ -924,7 +953,9 @@ fn native_session_fixture() {
                     "--nocapture",
                 ])
                 .env_clear()
-                .env("TUI_FRAME_SESSION_FIXTURE", "detached-holder");
+                .env("TUI_FRAME_SESSION_FIXTURE", "detached-holder")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
             unsafe {
                 command.pre_exec(|| {
                     if libc::setsid() < 0 {
@@ -934,7 +965,8 @@ fn native_session_fixture() {
                     }
                 });
             }
-            // The new session intentionally owns the inherited slave beyond leader exit.
+            // Keep the inherited slave open on stdin. The test harness writes
+            // its status to stdout even if Darwin has already revoked the slave.
             let holder = command.spawn().unwrap();
             println!("HOLDER={}", holder.id());
             io::stdout().flush().unwrap();

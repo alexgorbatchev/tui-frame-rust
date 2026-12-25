@@ -55,9 +55,13 @@ impl Terminal {
 impl Core {
     unsafe fn configure_mouse(&self, event: Mouse) {
         unsafe {
-            ghostty_mouse_event_set_action(self.mouse_event, event.action);
+            let action = GhosttyMouseAction::from_ne_bytes(event.action.to_ne_bytes());
+            ghostty_mouse_event_set_action(self.mouse_event, action);
             match event.button {
-                Some(button) => ghostty_mouse_event_set_button(self.mouse_event, button),
+                Some(button) => ghostty_mouse_event_set_button(
+                    self.mouse_event,
+                    GhosttyMouseButton::from_ne_bytes(button.to_ne_bytes()),
+                ),
                 None => ghostty_mouse_event_clear_button(self.mouse_event),
             }
             ghostty_mouse_event_set_mods(self.mouse_event, event.modifiers);
@@ -105,7 +109,7 @@ impl Core {
             ghostty_mouse_encoder_setopt(
                 self.mouse,
                 GHOSTTY_MOUSE_ENCODER_OPT_FORMAT,
-                (&format as *const u32).cast(),
+                ptr::from_ref(&format).cast(),
             );
             ghostty_mouse_encoder_setopt(
                 self.mouse,
@@ -139,10 +143,10 @@ impl Core {
                 });
             }
             if self.encoded_mouse()?.is_empty() {
-                return Ok(mode);
+                return Ok(u32::from_ne_bytes(mode.to_ne_bytes()));
             }
         }
-        Ok(GHOSTTY_MOUSE_TRACKING_ANY)
+        Ok(u32::from_ne_bytes(GHOSTTY_MOUSE_TRACKING_ANY.to_ne_bytes()))
     }
 
     pub(super) fn modify_other_keys_2(&self) -> Result<bool> {

@@ -9,8 +9,8 @@ use portable_pty::CommandBuilder;
 use ratatui::{layout::Rect, style::Color};
 use std::{
     os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd},
-    sync::{Arc, Mutex},
-    time::SystemTime,
+    sync::{Arc, Mutex, mpsc},
+    time::{Duration, SystemTime},
 };
 
 fn pty() -> (OwnedFd, OwnedFd) {
@@ -21,8 +21,8 @@ fn pty() -> (OwnedFd, OwnedFd) {
                 &mut master,
                 &mut slave,
                 std::ptr::null_mut(),
-                std::ptr::null(),
-                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
             )
         },
         0
@@ -47,6 +47,27 @@ fn capture(master: &OwnedFd) -> Vec<u8> {
     }
     output
 }
+
+fn capture_during(master: &OwnedFd, paint: impl FnOnce()) -> Vec<u8> {
+    // PTYs can apply backpressure before a single frame has been written.
+    std::thread::scope(|scope| {
+        let (painting, reader) = mpsc::channel::<()>();
+        let drain = scope.spawn(move || {
+            let mut output = Vec::new();
+            while reader.recv_timeout(Duration::from_millis(1))
+                == Err(mpsc::RecvTimeoutError::Timeout)
+            {
+                output.extend(capture(master));
+            }
+            output.extend(capture(master));
+            output
+        });
+        paint();
+        drop(painting);
+        drain.join().unwrap()
+    })
+}
+
 fn snapshot(term: &mut Terminal, viewport: Rect, outer: Rect) -> Snapshot {
     let pid = std::process::id() as i32;
     let sample = process::read(pid);
@@ -111,20 +132,21 @@ fn native_composition_preserves_regions_styles_links_damage_and_cursor() {
     child.write(b"\x1b[1;2;3;4:3;5;7;8;9;53;38;2;10;20;30;48;2;40;50;60;58;2;70;80;90m\x1b]8;;https://example.test\x1b\\C\x1b]8;;\x1b\\\x1b[0m\x1b[2;2H").unwrap();
     let mut compositor = Compositor::new();
     let snap = snapshot(&mut child, geometry.child, geometry.outer);
-    compositor
-        .paint(
-            &frame,
-            &mut console,
-            &snap,
-            &geometry,
-            Damage {
-                full: true,
-                regions: true,
-                rows: &[],
-            },
-        )
-        .unwrap();
-    let raw = capture(&master);
+    let raw = capture_during(&master, || {
+        compositor
+            .paint(
+                &frame,
+                &mut console,
+                &snap,
+                &geometry,
+                Damage {
+                    full: true,
+                    regions: true,
+                    rows: &[],
+                },
+            )
+            .unwrap();
+    });
     assert!(!raw.is_empty());
     let mut outer = Terminal::new(Options::new(12, 8)).unwrap();
     outer.write(&raw).unwrap();
@@ -140,57 +162,62 @@ fn native_composition_preserves_regions_styles_links_damage_and_cursor() {
         (state.cursor.x, state.cursor.y),
         (geometry.child.x + 1, geometry.child.y + 1)
     );
-    compositor
-        .paint(
-            &frame,
-            &mut console,
-            &snap,
-            &geometry,
-            Damage {
-                full: false,
-                regions: false,
-                rows: &[],
-            },
-        )
-        .unwrap();
-    assert!(capture(&master).is_empty());
+    let raw = capture_during(&master, || {
+        compositor
+            .paint(
+                &frame,
+                &mut console,
+                &snap,
+                &geometry,
+                Damage {
+                    full: false,
+                    regions: false,
+                    rows: &[],
+                },
+            )
+            .unwrap();
+    });
+    assert!(raw.is_empty());
     assert_eq!(*draws.lock().unwrap(), 1);
     child.write(b"\x1b[H\x1b[2K").unwrap();
     let updated = snapshot(&mut child, geometry.child, geometry.outer);
-    compositor
-        .paint(
-            &frame,
-            &mut console,
-            &updated,
-            &geometry,
-            Damage {
-                full: false,
-                regions: false,
-                rows: &[true],
-            },
-        )
-        .unwrap();
-    let raw = capture(&master);
+    let raw = capture_during(&master, || {
+        compositor
+            .paint(
+                &frame,
+                &mut console,
+                &updated,
+                &geometry,
+                Damage {
+                    full: false,
+                    regions: false,
+                    rows: &[true],
+                },
+            )
+            .unwrap();
+    });
     outer.write(&raw).unwrap();
     let state = outer.snapshot().unwrap();
     assert_eq!(state.cells[2 * 12 + 1].text, " ");
     assert_eq!(state.cells[0].text, "h");
     assert_eq!(*draws.lock().unwrap(), 1);
     frame.invalidate(Edge::Header, "ready".into()).unwrap();
-    compositor
-        .paint(
-            &frame,
-            &mut console,
-            &updated,
-            &geometry,
-            Damage {
-                full: false,
-                regions: false,
-                rows: &[],
-            },
-        )
-        .unwrap();
-    outer.write(&capture(&master)).unwrap();
+    let raw = capture_during(&master, || {
+        compositor
+            .paint(
+                &frame,
+                &mut console,
+                &updated,
+                &geometry,
+                Damage {
+                    full: false,
+                    regions: false,
+                    rows: &[],
+                },
+            )
+            .unwrap();
+    });
+    outer.write(&raw).unwrap();
     let state = outer.snapshot().unwrap();
     assert_eq!(state.cells[0].text, "r");
     assert_eq!(state.cells[5].text, " ");
@@ -444,21 +471,23 @@ fn ratatui_chrome_colors_and_modifiers_survive_native_replay_and_resize() {
     let mut child = Terminal::new(Options::new(24, 3)).unwrap();
     let mut compositor = Compositor::new();
     let snap = snapshot(&mut child, geometry.child, geometry.outer);
-    compositor
-        .paint(
-            &frame,
-            &mut console,
-            &snap,
-            &geometry,
-            Damage {
-                full: true,
-                regions: true,
-                rows: &[],
-            },
-        )
-        .unwrap();
+    let raw = capture_during(&master, || {
+        compositor
+            .paint(
+                &frame,
+                &mut console,
+                &snap,
+                &geometry,
+                Damage {
+                    full: true,
+                    regions: true,
+                    rows: &[],
+                },
+            )
+            .unwrap();
+    });
     let mut outer = Terminal::new(Options::new(24, 4)).unwrap();
-    outer.write(&capture(&master)).unwrap();
+    outer.write(&raw).unwrap();
     let state = outer.snapshot().unwrap();
     for (x, color) in colors.into_iter().enumerate() {
         let style = &state.cells[x].style;
@@ -481,22 +510,24 @@ fn ratatui_chrome_colors_and_modifiers_survive_native_replay_and_resize() {
     }
     let wider = frame.layout(26, 4).unwrap();
     let snap = snapshot(&mut child, wider.child, wider.outer);
-    compositor
-        .paint(
-            &frame,
-            &mut console,
-            &snap,
-            &wider,
-            Damage {
-                full: false,
-                regions: false,
-                rows: &[],
-            },
-        )
-        .unwrap();
+    let raw = capture_during(&master, || {
+        compositor
+            .paint(
+                &frame,
+                &mut console,
+                &snap,
+                &wider,
+                Damage {
+                    full: false,
+                    regions: false,
+                    rows: &[],
+                },
+            )
+            .unwrap();
+    });
     assert_eq!(*dimensions.lock().unwrap(), [24, 26]);
     assert_eq!(compositor.cells[25].text, " ");
-    assert!(!capture(&master).is_empty());
+    assert!(!raw.is_empty());
 }
 
 #[test]

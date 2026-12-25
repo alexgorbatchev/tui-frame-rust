@@ -8,8 +8,8 @@ fn with_console(test: impl FnOnce(&mut Console<'_>)) {
                 &mut master,
                 &mut slave,
                 std::ptr::null_mut(),
-                std::ptr::null(),
-                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
             )
         },
         0
@@ -207,7 +207,8 @@ fn native_color_probe_reads_capabilities_and_reaps_a_timed_out_process() {
     let start = Instant::now();
     assert!(!bounded_truecolor_probe(&mut command, Duration::from_millis(20)).unwrap());
     assert!(start.elapsed() < Duration::from_secs(1));
-    let mut command = std::process::Command::new("/bin/false");
+    let mut command = std::process::Command::new("/bin/sh");
+    command.args(["-c", "exit 1"]);
     assert!(!bounded_truecolor_probe(&mut command, Duration::from_secs(1)).unwrap());
     // Exercise short-lived producers whose final write races the reader.
     for _ in 0..32 {

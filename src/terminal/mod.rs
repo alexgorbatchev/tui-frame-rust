@@ -9,6 +9,10 @@ pub use types::*;
 use crate::{Error, Result, ffi::*};
 use std::{collections::BTreeMap, ffi::c_void, marker::PhantomData, ptr, rc::Rc};
 
+// Ghostty C enums are 32-bit, but bindgen's signedness can vary with libclang.
+// Use the generated types at the FFI boundary and preserve the bits when
+// converting to or from public u32 fields.
+
 pub(crate) fn check(code: GhosttyResult, operation: &'static str) -> Result<()> {
     if code == GHOSTTY_SUCCESS {
         Ok(())
@@ -355,6 +359,7 @@ impl Core {
             )?;
         }
         if let Some(style) = p.cursor_style {
+            let style = GhosttyTerminalCursorStyle::from_ne_bytes(style.to_ne_bytes());
             self.set(GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_STYLE, &style)?;
         }
         if let Some(blink) = p.cursor_blink {

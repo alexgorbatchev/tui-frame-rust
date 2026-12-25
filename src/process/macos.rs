@@ -399,3 +399,86 @@ mod native {
             }))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::parse_args;
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+
+    fn raw(width: usize, executable: &[u8], args: &[&[u8]], env: &[&[u8]]) -> Vec<u8> {
+        let mut raw = (args.len() as i32).to_ne_bytes().to_vec();
+        raw.extend_from_slice(executable);
+        raw.push(0);
+        let padding = (width - (b"executable_path=".len() + executable.len() + 1) % width) % width;
+        raw.resize(raw.len() + padding, 0);
+        for entry in args.iter().chain(env) {
+            raw.extend_from_slice(entry);
+            raw.push(0);
+        }
+        raw.push(0);
+        raw
+    }
+    #[test]
+    fn preserves_empty_arguments_native_bytes_and_every_executable_alignment() {
+        for width in [4, 8] {
+            for size in 0..16 {
+                let executable = vec![b'x'; size];
+                let fixture = raw(
+                    width,
+                    &executable,
+                    &[b"", b"arg\xff", b""],
+                    &[b"A=\xfe", b"B="],
+                );
+                let (args, env) = parse_args(&fixture, width).unwrap();
+                assert_eq!(
+                    args,
+                    [
+                        OsString::new(),
+                        OsString::from_vec(b"arg\xff".to_vec()),
+                        OsString::new()
+                    ]
+                );
+                assert_eq!(
+                    env,
+                    [OsString::from_vec(b"A=\xfe".to_vec()), OsString::from("B=")]
+                );
+            }
+        }
+    }
+    #[test]
+    fn zero_arguments_and_omitted_environment_remain_distinct_from_malformed_vectors() {
+        let (args, env) = parse_args(&raw(8, b"/program", &[], &[]), 8).unwrap();
+        assert!(args.is_empty() && env.is_empty());
+        let (args, env) = parse_args(&raw(8, b"/program", &[b"program"], &[]), 8).unwrap();
+        assert_eq!(args, [OsString::from("program")]);
+        assert!(env.is_empty());
+    }
+    #[test]
+    fn rejects_truncation_invalid_counts_and_nonzero_alignment() {
+        for fixture in [
+            vec![],
+            vec![0; 3],
+            (-1_i32).to_ne_bytes().to_vec(),
+            100_i32.to_ne_bytes().to_vec(),
+            [0_i32.to_ne_bytes().as_slice(), b"unterminated"].concat(),
+        ] {
+            assert!(parse_args(&fixture, 8).is_err());
+        }
+        let fixture = raw(8, b"x", &[b"program"], &[b"A=B"]);
+        let args_end = raw(8, b"x", &[b"program"], &[]).len() - 1;
+        for cut in 4..fixture.len() - 1 {
+            if cut == args_end {
+                continue;
+            }
+            assert!(
+                parse_args(&fixture[..cut], 8).is_err(),
+                "accepted truncated vector at {cut}"
+            );
+        }
+        let mut fixture = raw(8, b"x", &[b"program"], &[]);
+        fixture[6] = 1;
+        assert!(parse_args(&fixture, 8).is_err());
+        assert!(parse_args(&fixture, 0).is_err());
+        assert!(parse_args(&fixture, 16).is_err());
+    }
+}

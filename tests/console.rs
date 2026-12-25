@@ -1,4 +1,6 @@
 use std::{
+    fs::File,
+    io::{Read, Write},
     os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd},
     time::Duration,
 };
@@ -9,7 +11,7 @@ use tui_frame::{
 
 fn pty() -> (OwnedFd, OwnedFd) {
     let (mut master, mut slave) = (-1, -1);
-    let size = libc::winsize {
+    let mut size = libc::winsize {
         ws_col: 80,
         ws_row: 24,
         ws_xpixel: 720,
@@ -21,8 +23,8 @@ fn pty() -> (OwnedFd, OwnedFd) {
                 &mut master,
                 &mut slave,
                 std::ptr::null_mut(),
-                std::ptr::null(),
-                &size,
+                std::ptr::null_mut(),
+                &raw mut size,
             )
         },
         0
@@ -41,22 +43,25 @@ fn real_pty_probes_restore_modes_termios_and_borrowed_descriptors() {
     let mut console = Console::new(slave.as_fd(), slave.as_fd(), true).unwrap();
     assert!(Console::new(slave.as_fd(), slave.as_fd(), true).is_err());
     let worker = std::thread::spawn(move || {
+        let mut master = File::from(master);
         let mut outer = Terminal::new(Options::new(80, 24)).unwrap();
-        let mut bytes = [0; 16384];
-        let n = unsafe { libc::read(master.as_raw_fd(), bytes.as_mut_ptr().cast(), bytes.len()) };
-        assert!(n > 0);
-        outer.write(&bytes[..n as usize]).unwrap();
+        let mut query = Vec::new();
+        let mut bytes = [0; 4096];
+        // The capability query ends with primary device attributes. A single
+        // PTY read may return only part of the query.
+        while !query.ends_with(b"\x1b[c") {
+            let n = master.read(&mut bytes).unwrap();
+            assert!(n > 0);
+            query.extend_from_slice(&bytes[..n]);
+        }
+        outer.write(&query).unwrap();
         let mut replies = b"typed".to_vec();
         for effect in outer.take_effects() {
             if let Effect::Reply(data) = effect {
                 replies.extend(data);
             }
         }
-        assert_eq!(
-            unsafe { libc::write(master.as_raw_fd(), replies.as_ptr().cast(), replies.len()) },
-            replies.len() as isize
-        );
-        std::thread::sleep(Duration::from_millis(100));
+        master.write_all(&replies).unwrap();
         master
     });
     let saved = console
@@ -76,6 +81,11 @@ fn real_pty_probes_restore_modes_termios_and_borrowed_descriptors() {
     console.flush().unwrap();
     console.restore().unwrap();
     let _master = worker.join().unwrap();
+    let mut pending: libc::c_int = 0;
+    assert_eq!(
+        unsafe { libc::ioctl(slave.as_raw_fd(), libc::FIONREAD, &raw mut pending) },
+        0
+    );
     let mut after: libc::termios = unsafe { std::mem::zeroed() };
     assert_eq!(unsafe { libc::tcgetattr(slave.as_raw_fd(), &mut after) }, 0);
     assert_eq!(
